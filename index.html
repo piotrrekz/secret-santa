@@ -84,6 +84,9 @@ input:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--pin
 .pill.on { color: var(--ok); }
 .pill.secret { color: var(--accent); }
 .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.pinrow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.pinrow input { width: 90px !important; padding: 6px 8px !important; font-variant-numeric: tabular-nums; letter-spacing: .1em; }
+.pinrow .lbl { font-size: 12px; font-weight: 600; color: var(--muted); }
 .pool { background: var(--soft); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .pool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 6px; }
 .pool-grid label { display: flex; gap: 8px; align-items: center; font-size: 14px; cursor: pointer; }
@@ -114,7 +117,7 @@ footer { font-size: 12px; color: var(--muted); text-align: center; }
   <!-- 2. PICK NAME -->
   <section id="v-pick" class="box" hidden>
     <h2>Kim jesteś?</h2>
-    <p class="hint">Wybierz swoje imię. Zostanie przypisane do tego urządzenia i przeglądarki.</p>
+    <p class="hint">Wybierz swoje imię i wpisz PIN, który dostałeś od organizatora.</p>
     <div class="names" id="names"></div>
     <p id="pick-empty" class="muted" hidden>Organizator nie dodał jeszcze uczestników.</p>
     <form id="pin-form" class="box" style="background:var(--soft);border:0" hidden>
@@ -197,8 +200,9 @@ footer { font-size: 12px; color: var(--muted); text-align: center; }
           <input id="name-in" type="text" autocomplete="off" placeholder="Imię (kilka po przecinku)" aria-label="Imię uczestnika">
           <button class="btn" type="submit">Dodaj</button>
         </form>
-        <p class="hint">„Tajna pula” ogranicza, kogo dana osoba może wylosować. Widzisz ją tylko ty, uczestnicy nie mają do niej dostępu. Nikt nigdy nie wylosuje samego siebie.</p>
+        <p class="hint">„Tajna pula” ogranicza, kogo dana osoba może wylosować. Widzisz ją tylko ty, uczestnicy nie mają do niej dostępu. Nikt nigdy nie wylosuje samego siebie. Każdy uczestnik dostaje swój PIN: bez niego nie wejdzie na swoją stronę. Wpisanie PIN-u na nowym urządzeniu przenosi dostęp na to urządzenie.</p>
         <div class="people" id="people"></div>
+        <button class="btn" id="fill-pins" type="button" hidden>Nadaj PIN-y osobom, które go nie mają</button>
         <div id="admin-msg" class="msg" hidden></div>
       </div>
 
@@ -238,7 +242,7 @@ const isAdminName = (n) => n.trim().toLowerCase() === ADMIN_NAME.trim().toLowerC
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInAnonymously, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, collection, onSnapshot, setDoc, updateDoc, getDoc, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, doc, collection, onSnapshot, setDoc, updateDoc, getDoc, writeBatch, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const $ = (id) => document.getElementById(id);
 const show = (id, on) => { $(id).hidden = !on; };
@@ -257,8 +261,10 @@ const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
+let peoplePending = false;
 let user = null, config = {}, people = {}, secret = null, unsubSecret = null, started = false;
 let pools = {}, unsubPools = null, openPool = null;
+let pins = {}, unsubPins = null;
 const isAdmin = () => !!user && !user.isAnonymous && (user.email || "").toLowerCase() === ADMIN_EMAIL.toLowerCase();
 const me = () => { const n = lsGet(); return n && people[n] && user && people[n].claimedBy === user.uid ? n : null; };
 const sortedNames = () => Object.keys(people).sort((a, b) => a.localeCompare(b, "pl"));
@@ -268,20 +274,32 @@ const anyDrawn = () => Object.values(people).some(p => p.hasDrawn);
 function err(e) { console.error(e); flash("global-err", "Błąd połączenia z bazą: " + (e.code || e.message), "err"); }
 function subscribe() {
   onSnapshot(doc(db, "config", "main"), (s) => { config = s.data() || {}; render(); }, err);
-  onSnapshot(collection(db, "people"), (s) => { people = {}; s.forEach(d => people[d.id] = d.data()); render(); }, err);
+  onSnapshot(collection(db, "people"), { includeMetadataChanges: true }, (s) => { peoplePending = s.metadata.hasPendingWrites; people = {}; s.forEach(d => people[d.id] = d.data()); render(); }, err);
 }
 function watchSecret() {
   const n = me();
   const want = n && people[n].hasDrawn ? n : null; // the secret is readable only after drawing
   if (unsubSecret && unsubSecret.name === want) return;
-  if (unsubSecret) { unsubSecret.fn(); unsubSecret = null; }
-  secret = null;
+  if (unsubSecret) { if (unsubSecret.fn) unsubSecret.fn(); unsubSecret = null; }
+  if (!want || (secret && secret._for !== want)) secret = null;
   if (!want) return;
-  unsubSecret = { name: want, fn: onSnapshot(doc(db, "secret", want), (s) => { secret = s.exists() ? s.data() : null; render(); }, () => {}) };
+  // Wait until the server has confirmed the draw, otherwise the rules still refuse the read.
+  if (peoplePending) return;
+  const entry = { name: want, retries: 0 };
+  const start = () => {
+    entry.fn = onSnapshot(doc(db, "secret", want), (s) => { secret = s.exists() ? Object.assign({ _for: want }, s.data()) : null; render(); }, () => {
+      // Permission can lag a moment behind the draw: try again shortly instead of giving up.
+      if (unsubSecret !== entry || entry.retries >= 10) return;
+      entry.retries++; setTimeout(() => { if (unsubSecret === entry) start(); }, 800);
+    });
+  };
+  unsubSecret = entry; start();
 }
 function watchPools() {
   if (isAdmin() && !unsubPools) unsubPools = onSnapshot(doc(db, "admin", "pools"), (s) => { pools = (s.data() || {}).pools || {}; render(); }, () => {});
   if (!isAdmin() && unsubPools) { unsubPools(); unsubPools = null; pools = {}; }
+  if (isAdmin() && !unsubPins) unsubPins = onSnapshot(collection(db, "pins"), (s) => { pins = {}; s.forEach(d => pins[d.id] = d.data().pin); render(); }, () => {});
+  if (!isAdmin() && unsubPins) { unsubPins(); unsubPins = null; pins = {}; }
 }
 
 /* ---------- render ---------- */
@@ -320,9 +338,7 @@ function renderPick() {
   show("pick-empty", names.length === 0);
   if (names.length === 0 && !isAdmin()) { pendingAdminClaim = null; $("pin-label").textContent = "Organizator? Podaj PIN, żeby dodać uczestników"; show("pin-form", true); }
   names.forEach(n => {
-    const p = people[n], mine = user && p.claimedBy === user.uid, taken = p.claimedBy && !mine;
-    const b = document.createElement("button"); b.type = "button"; b.disabled = !!taken; b.textContent = n;
-    if (taken) { const s = document.createElement("small"); s.textContent = "już wybrane"; b.appendChild(s); }
+    const b = document.createElement("button"); b.type = "button"; b.textContent = n;
     b.addEventListener("click", () => claim(n));
     box.appendChild(b);
   });
@@ -330,14 +346,14 @@ function renderPick() {
 let pendingAdminClaim = null;
 async function claim(n) {
   $("pick-msg").hidden = true;
-  if (isAdminName(n) && !isAdmin()) {
-    pendingAdminClaim = n; $("pin-label").textContent = "Cześć " + n + "! Podaj PIN";
-    show("pin-form", true); $("pin-msg").hidden = true; $("pick-pin").focus(); return;
+  const mine = user && people[n].claimedBy === user.uid;
+  if (mine || (isAdmin() && isAdminName(n))) {
+    try { if (!mine) await updateDoc(doc(db, "people", n), { claimedBy: user.uid }); lsSet(n); render(); }
+    catch (e) { flash("pick-msg", "Nie udało się: " + (e.code || e.message), "err"); }
+    return;
   }
-  try {
-    if (people[n].claimedBy !== user.uid) await updateDoc(doc(db, "people", n), { claimedBy: user.uid });
-    lsSet(n); render();
-  } catch (e) { flash("pick-msg", "Nie udało się wybrać tego imienia. Możliwe, że ktoś właśnie je zajął. Jeśli to twoje imię, poproś organizatora o zwolnienie.", "err"); }
+  pendingAdminClaim = n; $("pin-label").textContent = "Cześć " + n + "! Podaj swój PIN";
+  show("pin-form", true); $("pin-msg").hidden = true; $("pick-pin").value = ""; $("pick-pin").focus();
 }
 
 let wishDirty = false;
@@ -346,7 +362,8 @@ function renderMe() {
   $("me-hi").textContent = "Cześć, " + n + "!";
   if (!wishDirty && document.activeElement !== $("wish-in")) $("wish-in").value = p.wishlist || "";
   const drawn = !!p.hasDrawn;
-  show("draw-box", !drawn); show("result", drawn && !!secret);
+  show("draw-box", !drawn || !secret); show("result", drawn && !!secret);
+  $("draw-btn").disabled = drawn; $("draw-btn").textContent = drawn ? "Losuję…" : "Wylosuj imię";
   if (drawn && secret) {
     const r = secret.recipient;
     $("res-name").textContent = r;
@@ -364,9 +381,14 @@ $("draw-btn").addEventListener("click", async () => {
   const n = me(); if (!n) return;
   if (!people[n].ready) return flash("draw-msg", "Losowanie nie jest jeszcze gotowe. Organizator musi najpierw dodać wszystkich uczestników.", "err");
   $("draw-btn").disabled = true; $("draw-msg").hidden = true;
-  try { await updateDoc(doc(db, "people", n), { hasDrawn: true }); }
+  try {
+    await updateDoc(doc(db, "people", n), { hasDrawn: true });
+    // Show the result right away, without waiting for a refresh.
+    const s = await getDoc(doc(db, "secret", n));
+    if (s.exists()) { secret = Object.assign({ _for: n }, s.data()); peoplePending = false; render(); }
+  }
   catch (e) { flash("draw-msg", "Losowanie się nie udało (" + (e.code || e.message) + "). Spróbuj jeszcze raz.", "err"); }
-  finally { $("draw-btn").disabled = false; }
+  finally { render(); }
 });
 $("not-me").addEventListener("click", () => { lsSet(null); started = true; render(); });
 $("start-btn").addEventListener("click", () => { started = true; render(); });
@@ -453,10 +475,48 @@ function renderAdmin() {
     if (p.claimedBy) acts.appendChild(mkBtn("Zwolnij imię", async () => { await updateDoc(doc(db, "people", n), { claimedBy: null }); flash("admin-msg", "Imię " + n + " jest wolne. Ta osoba może je wybrać ponownie, np. na innym telefonie.", "ok"); }));
     acts.appendChild(mkBtn("Usuń", () => removePerson(n), true));
     top.appendChild(acts); row.appendChild(top);
+    row.appendChild(pinRow(n));
     if (openPool === n) row.appendChild(poolEditor(n, names));
     box.appendChild(row);
   });
+  show("fill-pins", names.some(n => !isAdminName(n) && !pins[n]));
   if ($("pairs-box").open) loadPairs();
+}
+$("fill-pins").addEventListener("click", async () => {
+  try { const k = await fillMissingPins(sortedNames()); flash("admin-msg", "Nadano PIN-y: " + k, "ok"); }
+  catch (e) { flash("admin-msg", "Nie udało się: " + (e.code || e.message), "err"); }
+});
+const randomPin = () => String(1000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9000));
+const pageUrl = () => location.origin + location.pathname;
+function pinRow(n) {
+  const wrap = document.createElement("div"); wrap.className = "pinrow";
+  const lbl = document.createElement("span"); lbl.className = "lbl";
+  if (isAdminName(n)) { lbl.textContent = "PIN organizatora (ten sam co do panelu)"; wrap.appendChild(lbl); return wrap; }
+  lbl.textContent = "PIN"; wrap.appendChild(lbl);
+  const inp = document.createElement("input"); inp.type = "text"; inp.inputMode = "numeric"; inp.id = "pin-" + n; inp.value = pins[n] || ""; inp.placeholder = "brak"; inp.setAttribute("aria-label", "PIN dla " + n);
+  wrap.appendChild(inp);
+  wrap.appendChild(mkBtn("Zapisz", async () => {
+    const v = inp.value.trim();
+    if (!/^\d{4,8}$/.test(v)) { flash("admin-msg", "PIN musi mieć od 4 do 8 cyfr.", "err"); return; }
+    await setDoc(doc(db, "pins", n), { pin: v }); flash("admin-msg", "Zapisano PIN dla: " + n, "ok");
+  }));
+  wrap.appendChild(mkBtn("Losuj", async () => { const v = randomPin(); await setDoc(doc(db, "pins", n), { pin: v }); flash("admin-msg", "Nowy PIN dla " + n + ": " + v, "ok"); }));
+  if (pins[n]) {
+    const cp = mkBtn("Kopiuj zaproszenie", async () => {
+      const text = "Cześć " + n + "! 🎅 Losujemy Secret Santa: " + pageUrl() + "\nWybierz swoje imię i wpisz PIN: " + pins[n] + "\nNie podawaj go nikomu.";
+      try { await navigator.clipboard.writeText(text); cp.textContent = "Skopiowano"; }
+      catch (e) { flash("admin-msg", text, "ok"); cp.textContent = "Skopiuj z ramki"; }
+      setTimeout(() => cp.textContent = "Kopiuj zaproszenie", 1800);
+    });
+    wrap.appendChild(cp);
+  }
+  return wrap;
+}
+async function fillMissingPins(names) {
+  const b = writeBatch(db); let k = 0;
+  names.filter(n => !isAdminName(n) && !pins[n]).forEach(n => { b.set(doc(db, "pins", n), { pin: randomPin() }); k++; });
+  if (k) await b.commit();
+  return k;
 }
 function poolEditor(n, names) {
   const wrap = document.createElement("div"); wrap.className = "pool";
@@ -494,7 +554,7 @@ async function removePerson(n) {
   const next = {};
   for (const [g, list] of Object.entries(pools)) { if (g === n) continue; const l = list.filter(x => x !== n); if (l.length) next[g] = l; }
   const b = writeBatch(db);
-  b.delete(doc(db, "people", n)); b.delete(doc(db, "secret", n));
+  b.delete(doc(db, "people", n)); b.delete(doc(db, "secret", n)); b.delete(doc(db, "pins", n));
   b.set(doc(db, "admin", "pools"), { pools: next });
   await b.commit(); pools = next;
   const rest = sortedNames().filter(x => x !== n);
@@ -508,7 +568,7 @@ $("add-form").addEventListener("submit", async (e) => {
   if (!fresh.length) { if (dupes.length) flash("admin-msg", "Już na liście: " + dupes.join(", "), "err"); return; }
   try {
     const b = writeBatch(db);
-    fresh.forEach(n => b.set(doc(db, "people", n), { claimedBy: null, wishlist: "", hasDrawn: false, ready: false }));
+    fresh.forEach(n => { b.set(doc(db, "people", n), { claimedBy: null, wishlist: "", hasDrawn: false, ready: false }); if (!isAdminName(n)) b.set(doc(db, "pins", n), { pin: randomPin() }); });
     await b.commit(); $("name-in").value = "";
     await afterChange([...sortedNames(), ...fresh.filter(n => !people[n])].sort((a, b) => a.localeCompare(b, "pl")));
     if (dupes.length) flash("admin-msg", "Dodano. Już na liście były: " + dupes.join(", "), "ok");
@@ -556,8 +616,19 @@ $("pin-cancel").addEventListener("click", () => { pendingAdminClaim = null; show
 $("pin-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const pin = $("pick-pin").value.trim(); if (!pin) return;
+  const target = pendingAdminClaim;
+  if (target && !isAdminName(target)) {
+    try {
+      const b = writeBatch(db);
+      b.set(doc(db, "claims", user.uid), { name: target, pin });
+      b.update(doc(db, "people", target), { claimedBy: user.uid });
+      await b.commit();
+      deleteDoc(doc(db, "claims", user.uid)).catch(() => {});
+      $("pick-pin").value = ""; show("pin-form", false); lsSet(target); render();
+    } catch (e2) { flash("pin-msg", "Nieprawidłowy PIN. Sprawdź wiadomość od organizatora.", "err"); }
+    return;
+  }
   try {
-    const target = pendingAdminClaim;
     await signInWithEmailAndPassword(auth, ADMIN_EMAIL, pinToPassword(pin));
     $("pick-pin").value = ""; show("pin-form", false);
     user = auth.currentUser;
