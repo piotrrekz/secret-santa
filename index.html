@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Losowanie Secret Santa</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: one narrow column; welcome card, name picker, personal page; admin panel at #admin */
+:root {
+  --bg: #eef3f1; --surface: #ffffff; --ink: #12302a; --muted: #5b716b; --line: #d3dfdb;
+  --accent: #b3263e; --accent-ink: #ffffff; --pine: #1f5a4c; --soft: #e2ece8; --ok: #1f7a4f; --warn: #a4501a;
+  --f-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --f-body: "Inter", system-ui, -apple-system, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1d1a; --surface: #142a25; --ink: #e6f0ec; --muted: #94aba4; --line: #27443d;
+    --accent: #e4546c; --accent-ink: #1a0a0d; --pine: #7fc4b0; --soft: #1a352f; --ok: #6fd3a0; --warn: #f0a46a;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 15px; line-height: 1.55;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 28px 56px;
+}
+.wrap { max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+.col { display: flex; flex-direction: column; gap: 20px; }
+.eyebrow { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); font-weight: 600; }
+h1 { font-family: var(--f-display); font-weight: 800; font-size: clamp(30px, 7vw, 44px); line-height: 1.04; margin: 0; text-wrap: balance; }
+h2 { font-family: var(--f-display); font-weight: 700; font-size: 20px; margin: 0; text-wrap: balance; }
+p { margin: 0; }
+.muted { color: var(--muted); }
+.hint { font-size: 13px; color: var(--muted); }
+.box { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+.welcome-text { white-space: pre-wrap; font-size: 16px; }
+.budget { display: inline-flex; align-items: baseline; gap: 8px; align-self: flex-start; background: var(--soft); border-radius: 999px; padding: 6px 14px; font-weight: 600; }
+.budget span:first-child { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.budget b { font-family: var(--f-display); font-size: 18px; font-variant-numeric: tabular-nums; color: var(--pine); }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.row > input { flex: 1 1 200px; min-width: 0; }
+.spread { justify-content: space-between; }
+input[type=text], input[type=number], textarea {
+  width: 100%; font: 500 15px var(--f-body); color: var(--ink); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px;
+}
+input[type=number] { width: 110px; font-variant-numeric: tabular-nums; }
+textarea { min-height: 120px; resize: vertical; line-height: 1.5; }
+input:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
+.btn { border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: 600 14px var(--f-body); padding: 10px 14px; border-radius: 10px; cursor: pointer; }
+.btn:hover { border-color: var(--pine); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.big { padding: 14px 18px; font-size: 16px; width: 100%; }
+.btn.small { padding: 6px 10px; font-size: 13px; }
+.btn.danger { color: var(--warn); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.linkbtn { border: 0; background: none; color: var(--muted); font: 500 13px var(--f-body); text-decoration: underline; cursor: pointer; padding: 0; }
+.names { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.names button { text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: 600 15px var(--f-body); cursor: pointer; }
+.names button:hover:not(:disabled) { border-color: var(--accent); }
+.names button:disabled { color: var(--muted); background: var(--soft); cursor: not-allowed; }
+.names button small { display: block; font-weight: 500; font-size: 12px; color: var(--muted); }
+.msg { font-size: 14px; padding: 10px 12px; border-radius: 10px; background: var(--soft); }
+.msg.err { color: var(--warn); }
+.msg.ok { color: var(--ok); }
+.result { text-align: center; padding: 28px 18px; border-radius: 16px; background: var(--pine); color: var(--bg); display: flex; flex-direction: column; gap: 6px; align-items: center; }
+.result .lbl { font-size: 13px; letter-spacing: .1em; text-transform: uppercase; opacity: .8; }
+.result .name { font-family: var(--f-display); font-weight: 800; font-size: clamp(34px, 9vw, 54px); line-height: 1.05; text-wrap: balance; }
+.wish { white-space: pre-wrap; background: var(--soft); border-radius: 10px; padding: 12px 14px; }
+@media (prefers-reduced-motion: no-preference) { .result { animation: pop .45s cubic-bezier(.2,.8,.3,1.2); } @keyframes pop { from { transform: scale(.94); } to { transform: scale(1); } } }
+.people { display: flex; flex-direction: column; }
+.person { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.person:last-child { border-bottom: 0; }
+.person-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.person .nm { font-weight: 600; }
+.pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.pill { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--soft); color: var(--muted); }
+.pill.on { color: var(--ok); }
+.pill.secret { color: var(--accent); }
+.acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.pool { background: var(--soft); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.pool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 6px; }
+.pool-grid label { display: flex; gap: 8px; align-items: center; font-size: 14px; cursor: pointer; }
+table.pairs { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.pairs td { padding: 6px 4px; border-bottom: 1px solid var(--line); }
+details summary { cursor: pointer; font-weight: 600; font-size: 14px; color: var(--muted); }
+.status-line { font-size: 14px; font-weight: 600; }
+footer { font-size: 12px; color: var(--muted); text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:6px">
+    <span class="eyebrow">Secret Santa</span>
+    <h1 id="title">Kto komu robi prezent?</h1>
+  </header>
+
+  <div id="loading" class="msg">Ładowanie…</div>
+  <div id="global-err" class="msg err" hidden></div>
+
+  <!-- 1. WELCOME -->
+  <section id="v-welcome" class="box" hidden>
+    <p id="welcome-text" class="welcome-text"></p>
+    <div class="budget" data-budget hidden><span>Budżet</span><b></b></div>
+    <button class="btn primary big" id="start-btn" type="button">Zaczynamy</button>
+  </section>
+
+  <!-- 2. PICK NAME -->
+  <section id="v-pick" class="box" hidden>
+    <h2>Kim jesteś?</h2>
+    <p class="hint">Wybierz swoje imię. Zostanie przypisane do tego urządzenia i przeglądarki.</p>
+    <div class="names" id="names"></div>
+    <p id="pick-empty" class="muted" hidden>Organizator nie dodał jeszcze uczestników.</p>
+    <form id="pin-form" class="box" style="background:var(--soft);border:0" hidden>
+      <label for="pick-pin" id="pin-label">Podaj PIN</label>
+      <div class="row">
+        <input id="pick-pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" style="flex:0 1 160px">
+        <button class="btn primary" type="submit">Dalej</button>
+        <button class="btn" type="button" id="pin-cancel">Anuluj</button>
+      </div>
+      <div id="pin-msg" class="msg err" hidden></div>
+    </form>
+    <div id="pick-msg" class="msg err" hidden></div>
+  </section>
+
+  <!-- 3. ME -->
+  <section id="v-me" class="col" hidden>
+    <button class="btn" id="to-admin" type="button" style="align-self:flex-start" hidden>Panel organizatora</button>
+    <div class="row spread">
+      <h2 id="me-hi"></h2>
+      <div class="budget" data-budget hidden><span>Budżet</span><b></b></div>
+    </div>
+
+    <div class="box">
+      <h2>Twoja lista życzeń</h2>
+      <p class="hint">Zobaczy ją osoba, która wylosuje twoje imię. Możesz ją zmieniać w każdej chwili, także po losowaniu.</p>
+      <textarea id="wish-in" placeholder="np. książka o górach, ciepłe skarpetki, dobra kawa ziarnista…"></textarea>
+      <div class="row"><button class="btn" id="wish-save" type="button">Zapisz listę</button><span id="wish-status" class="hint"></span></div>
+    </div>
+
+    <div class="box" id="draw-box">
+      <h2>Losowanie</h2>
+      <p class="hint">Losujesz tylko raz. Wynik zobaczysz tylko ty.</p>
+      <button class="btn primary big" id="draw-btn" type="button">Wylosuj imię</button>
+      <div id="draw-msg" class="msg err" hidden></div>
+    </div>
+
+    <div id="result" class="col" style="gap:14px" hidden>
+      <div class="result">
+        <span class="lbl">Robisz prezent dla</span>
+        <span class="name" id="res-name"></span>
+      </div>
+      <div class="box">
+        <h2 id="res-wish-h"></h2>
+        <p id="res-wish" class="wish"></p>
+      </div>
+    </div>
+
+    <button class="linkbtn" id="not-me" type="button" style="align-self:flex-start">To nie ja, wróć do wyboru imienia</button>
+  </section>
+
+  <!-- ADMIN -->
+  <section id="v-admin" class="col" hidden>
+    <div class="box" id="admin-login">
+      <h2>Panel organizatora</h2>
+      <p class="hint">Podaj PIN organizatora.</p>
+      <form id="login-form" class="row">
+        <input id="pin-in" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" aria-label="PIN" style="flex:0 1 160px">
+        <button class="btn primary" type="submit">Wejdź</button>
+      </form>
+      <div id="login-msg" class="msg err" hidden></div>
+    </div>
+
+    <div id="admin-main" class="col" hidden>
+      <div class="row spread"><h2>Panel organizatora</h2><div class="acts"><button class="btn small" id="to-me" type="button">Moja strona</button><button class="btn small" id="logout-btn" type="button">Wyloguj</button></div></div>
+
+      <div class="box">
+        <h2>Strona powitalna</h2>
+        <input id="title-in" type="text" placeholder="Nagłówek, np. Mikołajki 2026" aria-label="Nagłówek">
+        <textarea id="welcome-in" placeholder="Krótka wiadomość dla uczestników: termin wymiany prezentów, miejsce…" aria-label="Wiadomość powitalna"></textarea>
+        <div class="row">
+          <label for="bmin">Budżet od</label><input id="bmin" type="number" min="0" step="10" inputmode="numeric">
+          <label for="bmax">do</label><input id="bmax" type="number" min="0" step="10" inputmode="numeric"><span>zł</span>
+        </div>
+        <div class="row"><button class="btn" id="welcome-save" type="button">Zapisz</button><span id="welcome-status" class="hint"></span></div>
+      </div>
+
+      <div class="box">
+        <div class="row spread"><h2>Uczestnicy</h2><span class="hint" id="count"></span></div>
+        <form id="add-form" class="row">
+          <input id="name-in" type="text" autocomplete="off" placeholder="Imię (kilka po przecinku)" aria-label="Imię uczestnika">
+          <button class="btn" type="submit">Dodaj</button>
+        </form>
+        <p class="hint">„Tajna pula” ogranicza, kogo dana osoba może wylosować. Widzisz ją tylko ty, uczestnicy nie mają do niej dostępu. Nikt nigdy nie wylosuje samego siebie.</p>
+        <div class="people" id="people"></div>
+        <div id="admin-msg" class="msg" hidden></div>
+      </div>
+
+      <div class="box">
+        <h2>Losowanie</h2>
+        <p class="status-line" id="draw-status"></p>
+        <p class="hint">Wyniki są przygotowywane od razu, gdy zmieniasz uczestników lub pule (dopóki nikt nie losował). Uczestnik, klikając „Wylosuj imię”, odkrywa swój wynik. Reset tworzy całkiem nowe losowanie i każdy losuje od nowa. Imiona i listy życzeń zostają.</p>
+        <button class="btn danger" id="reset-all" type="button">Resetuj losowanie</button>
+        <details id="pairs-box">
+          <summary>Pokaż wyniki (tylko jeśli chcesz je znać)</summary>
+          <table class="pairs" id="pairs"></table>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <footer><a href="#" id="home-link" class="linkbtn">Strona główna</a></footer>
+</div>
+
+<script type="module">
+/* ====== USTAWIENIA: wklej tu konfigurację z Firebase ====== */
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyAc2jgHbqIt2JIm6rDMIhu9P1ZjsJHHgiU",
+  authDomain: "secret-santa-a6121.firebaseapp.com",
+  projectId: "secret-santa-a6121",
+  storageBucket: "secret-santa-a6121.firebasestorage.app",
+  messagingSenderId: "429515174278",
+  appId: "1:429515174278:web:d0a414a075fa799488bc07"
+};
+// Konto admina w Firebase (Authentication > Users). PIN nie jest zapisany w tym pliku.
+const ADMIN_EMAIL = "admin@secret-santa.local";
+const pinToPassword = (pin) => "santa-" + pin;
+// Twoje imię na liście uczestników. Wybranie go poprosi o PIN i da dostęp do panelu.
+const ADMIN_NAME = "Piotrek Z.";
+const isAdminName = (n) => n.trim().toLowerCase() === ADMIN_NAME.trim().toLowerCase();
+/* ============================================================================== */
+
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, onAuthStateChanged, signInAnonymously, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, doc, collection, onSnapshot, setDoc, updateDoc, getDoc, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const $ = (id) => document.getElementById(id);
+const show = (id, on) => { $(id).hidden = !on; };
+function flash(id, text, kind) { const el = $(id); el.textContent = text; el.className = "msg " + (kind || ""); el.hidden = false; }
+const LS = "ss-me";
+const lsGet = () => { try { return localStorage.getItem(LS); } catch (e) { return null; } };
+const lsSet = (v) => { try { v ? localStorage.setItem(LS, v) : localStorage.removeItem(LS); } catch (e) {} };
+
+if (FIREBASE_CONFIG.apiKey === "WKLEJ") {
+  show("loading", false);
+  flash("global-err", "Strona nie jest jeszcze podłączona do Firebase. Organizator musi wkleić konfigurację na górze pliku index.html.", "err");
+  throw new Error("missing config");
+}
+
+const app = initializeApp(FIREBASE_CONFIG);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+let user = null, config = {}, people = {}, secret = null, unsubSecret = null, started = false;
+let pools = {}, unsubPools = null, openPool = null;
+const isAdmin = () => !!user && !user.isAnonymous && (user.email || "").toLowerCase() === ADMIN_EMAIL.toLowerCase();
+const me = () => { const n = lsGet(); return n && people[n] && user && people[n].claimedBy === user.uid ? n : null; };
+const sortedNames = () => Object.keys(people).sort((a, b) => a.localeCompare(b, "pl"));
+const anyDrawn = () => Object.values(people).some(p => p.hasDrawn);
+
+/* ---------- subscriptions ---------- */
+function err(e) { console.error(e); flash("global-err", "Błąd połączenia z bazą: " + (e.code || e.message), "err"); }
+function subscribe() {
+  onSnapshot(doc(db, "config", "main"), (s) => { config = s.data() || {}; render(); }, err);
+  onSnapshot(collection(db, "people"), (s) => { people = {}; s.forEach(d => people[d.id] = d.data()); render(); }, err);
+}
+function watchSecret() {
+  const n = me();
+  const want = n && people[n].hasDrawn ? n : null; // the secret is readable only after drawing
+  if (unsubSecret && unsubSecret.name === want) return;
+  if (unsubSecret) { unsubSecret.fn(); unsubSecret = null; }
+  secret = null;
+  if (!want) return;
+  unsubSecret = { name: want, fn: onSnapshot(doc(db, "secret", want), (s) => { secret = s.exists() ? s.data() : null; render(); }, () => {}) };
+}
+function watchPools() {
+  if (isAdmin() && !unsubPools) unsubPools = onSnapshot(doc(db, "admin", "pools"), (s) => { pools = (s.data() || {}).pools || {}; render(); }, () => {});
+  if (!isAdmin() && unsubPools) { unsubPools(); unsubPools = null; pools = {}; }
+}
+
+/* ---------- render ---------- */
+function budgetText() {
+  const a = Number(config.budgetMin), b = Number(config.budgetMax);
+  const ha = config.budgetMin != null && config.budgetMin !== "" && !isNaN(a), hb = config.budgetMax != null && config.budgetMax !== "" && !isNaN(b);
+  if (ha && hb) return a === b ? a + " zł" : a + "–" + b + " zł";
+  if (hb) return "do " + b + " zł";
+  if (ha) return "od " + a + " zł";
+  return "";
+}
+function view() {
+  if (location.hash === "#admin" && (isAdmin() || !Object.keys(people).length)) return "admin";
+  if (me()) return "me";
+  return started || lsGet() ? "pick" : "welcome";
+}
+function render() {
+  show("loading", false);
+  $("title").textContent = config.title || "Kto komu robi prezent?";
+  document.title = config.title || "Losowanie Secret Santa";
+  const bt = budgetText();
+  document.querySelectorAll("[data-budget]").forEach(el => { el.hidden = !bt; el.querySelector("b").textContent = bt; });
+  const v = view();
+  ["welcome", "pick", "me", "admin"].forEach(k => show("v-" + k, v === k));
+  watchSecret(); watchPools();
+  if (v === "welcome") $("welcome-text").textContent = config.welcome || "Cześć! Wybierz swoje imię, dopisz listę życzeń i wylosuj osobę, której zrobisz prezent.";
+  if (v === "pick") renderPick();
+  if (v === "me") renderMe();
+  show("to-admin", isAdmin());
+  if (v === "admin") renderAdmin();
+}
+
+function renderPick() {
+  const box = $("names"); box.innerHTML = "";
+  const names = sortedNames();
+  show("pick-empty", names.length === 0);
+  if (names.length === 0 && !isAdmin()) { pendingAdminClaim = null; $("pin-label").textContent = "Organizator? Podaj PIN, żeby dodać uczestników"; show("pin-form", true); }
+  names.forEach(n => {
+    const p = people[n], mine = user && p.claimedBy === user.uid, taken = p.claimedBy && !mine;
+    const b = document.createElement("button"); b.type = "button"; b.disabled = !!taken; b.textContent = n;
+    if (taken) { const s = document.createElement("small"); s.textContent = "już wybrane"; b.appendChild(s); }
+    b.addEventListener("click", () => claim(n));
+    box.appendChild(b);
+  });
+}
+let pendingAdminClaim = null;
+async function claim(n) {
+  $("pick-msg").hidden = true;
+  if (isAdminName(n) && !isAdmin()) {
+    pendingAdminClaim = n; $("pin-label").textContent = "Cześć " + n + "! Podaj PIN";
+    show("pin-form", true); $("pin-msg").hidden = true; $("pick-pin").focus(); return;
+  }
+  try {
+    if (people[n].claimedBy !== user.uid) await updateDoc(doc(db, "people", n), { claimedBy: user.uid });
+    lsSet(n); render();
+  } catch (e) { flash("pick-msg", "Nie udało się wybrać tego imienia. Możliwe, że ktoś właśnie je zajął. Jeśli to twoje imię, poproś organizatora o zwolnienie.", "err"); }
+}
+
+let wishDirty = false;
+function renderMe() {
+  const n = me(), p = people[n];
+  $("me-hi").textContent = "Cześć, " + n + "!";
+  if (!wishDirty && document.activeElement !== $("wish-in")) $("wish-in").value = p.wishlist || "";
+  const drawn = !!p.hasDrawn;
+  show("draw-box", !drawn); show("result", drawn && !!secret);
+  if (drawn && secret) {
+    const r = secret.recipient;
+    $("res-name").textContent = r;
+    $("res-wish-h").textContent = "Lista życzeń: " + r;
+    const w = people[r] && people[r].wishlist;
+    $("res-wish").textContent = w && w.trim() ? w : r + " nie dodał(a) jeszcze listy życzeń. Zajrzyj tu później.";
+  }
+}
+$("wish-in").addEventListener("input", () => { wishDirty = true; $("wish-status").textContent = "Niezapisane zmiany"; });
+$("wish-save").addEventListener("click", async () => {
+  try { await updateDoc(doc(db, "people", me()), { wishlist: $("wish-in").value.slice(0, 3000) }); wishDirty = false; $("wish-status").textContent = "Zapisano"; }
+  catch (e) { $("wish-status").textContent = "Nie zapisano: " + (e.code || e.message); }
+});
+$("draw-btn").addEventListener("click", async () => {
+  const n = me(); if (!n) return;
+  if (!people[n].ready) return flash("draw-msg", "Losowanie nie jest jeszcze gotowe. Organizator musi najpierw dodać wszystkich uczestników.", "err");
+  $("draw-btn").disabled = true; $("draw-msg").hidden = true;
+  try { await updateDoc(doc(db, "people", n), { hasDrawn: true }); }
+  catch (e) { flash("draw-msg", "Losowanie się nie udało (" + (e.code || e.message) + "). Spróbuj jeszcze raz.", "err"); }
+  finally { $("draw-btn").disabled = false; }
+});
+$("not-me").addEventListener("click", () => { lsSet(null); started = true; render(); });
+$("start-btn").addEventListener("click", () => { started = true; render(); });
+$("home-link").addEventListener("click", (e) => { e.preventDefault(); history.pushState(null, "", location.pathname); render(); });
+window.addEventListener("hashchange", render);
+
+/* ---------- assignment (admin only) ---------- */
+function rand(n) { return crypto.getRandomValues(new Uint32Array(1))[0] % n; }
+function shuffle(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = rand(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+// Each giver gets a different recipient, never themselves, and only from their secret pool if one is set.
+function solve(names, poolMap) {
+  const allowed = {};
+  for (const g of names) {
+    const p = (poolMap[g] || []).filter(x => x !== g && names.includes(x));
+    allowed[g] = p.length ? p : names.filter(x => x !== g);
+  }
+  const order = shuffle(names).sort((a, b) => allowed[a].length - allowed[b].length);
+  const used = new Set(), res = {}; let steps = 0;
+  function bt(i) {
+    if (i === order.length) return true;
+    if (++steps > 200000) return false;
+    const g = order[i];
+    for (const r of shuffle(allowed[g])) {
+      if (used.has(r)) continue;
+      used.add(r); res[g] = r;
+      if (bt(i + 1)) return true;
+      used.delete(r); delete res[g];
+    }
+    return false;
+  }
+  return bt(0) ? res : null;
+}
+// Writes a fresh assignment and clears every draw. Returns false if the pools make it impossible.
+async function prepare(namesOverride, poolsOverride) {
+  const names = namesOverride || sortedNames();
+  const pm = poolsOverride || pools;
+  const b = writeBatch(db);
+  if (names.length < 2) {
+    names.forEach(n => { b.update(doc(db, "people", n), { hasDrawn: false, ready: false }); b.delete(doc(db, "secret", n)); });
+    await b.commit(); return true;
+  }
+  const res = solve(names, pm);
+  if (!res) return false;
+  names.forEach(n => { b.set(doc(db, "secret", n), { recipient: res[n] }); b.update(doc(db, "people", n), { hasDrawn: false, ready: true }); });
+  await b.commit(); return true;
+}
+const IMPOSSIBLE = "Przy tych tajnych pulach nie da się przypisać każdemu innej osoby. Poszerz którąś pulę.";
+async function afterChange(names, pm) {
+  if (anyDrawn()) { flash("admin-msg", "Zapisano. Ktoś już losował, więc zmiana zadziała dopiero po resecie losowania.", "ok"); return; }
+  const ok = await prepare(names, pm);
+  flash("admin-msg", ok ? "Zapisano. Losowanie przygotowane." : IMPOSSIBLE, ok ? "ok" : "err");
+}
+
+/* ---------- admin ---------- */
+let welcomeDirty = false;
+function renderAdmin() {
+  show("admin-login", !isAdmin()); show("admin-main", isAdmin());
+  if (!isAdmin()) return;
+  const focused = ["welcome-in", "title-in", "bmin", "bmax"].includes(document.activeElement && document.activeElement.id);
+  if (!focused && !welcomeDirty) {
+    $("welcome-in").value = config.welcome || ""; $("title-in").value = config.title || "";
+    $("bmin").value = config.budgetMin ?? ""; $("bmax").value = config.budgetMax ?? "";
+  }
+  const names = sortedNames();
+  const drawnCount = names.filter(n => people[n].hasDrawn).length;
+  $("count").textContent = names.length + " os.";
+  const ready = names.length >= 2 && names.every(n => people[n].ready);
+  $("draw-status").textContent = !ready ? "Losowanie nie jest jeszcze gotowe (potrzeba co najmniej 2 osób)." : "Wylosowało: " + drawnCount + " z " + names.length;
+  const box = $("people"); box.innerHTML = "";
+  names.forEach(n => {
+    const p = people[n];
+    const row = document.createElement("div"); row.className = "person";
+    const top = document.createElement("div"); top.className = "person-top";
+    const left = document.createElement("div"); left.style.cssText = "display:flex;flex-direction:column;gap:4px;min-width:0";
+    const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = n; left.appendChild(nm);
+    const pills = document.createElement("div"); pills.className = "pills";
+    const pool = (pools[n] || []).filter(x => people[x] && x !== n);
+    [[p.claimedBy, "wybrane", "niewybrane"], [p.wishlist && p.wishlist.trim(), "ma listę", "bez listy"], [p.hasDrawn, "wylosował(a)", "nie losował(a)"]]
+      .forEach(([on, a, b]) => { const s = document.createElement("span"); s.className = "pill" + (on ? " on" : ""); s.textContent = on ? a : b; pills.appendChild(s); });
+    if (pool.length) { const s = document.createElement("span"); s.className = "pill secret"; s.textContent = "tajna pula: " + pool.length; pills.appendChild(s); }
+    left.appendChild(pills); top.appendChild(left);
+    const acts = document.createElement("div"); acts.className = "acts";
+    acts.appendChild(mkBtn(openPool === n ? "Zamknij pulę" : "Tajna pula", async () => { openPool = openPool === n ? null : n; render(); }));
+    if (p.claimedBy) acts.appendChild(mkBtn("Zwolnij imię", async () => { await updateDoc(doc(db, "people", n), { claimedBy: null }); flash("admin-msg", "Imię " + n + " jest wolne. Ta osoba może je wybrać ponownie, np. na innym telefonie.", "ok"); }));
+    acts.appendChild(mkBtn("Usuń", () => removePerson(n), true));
+    top.appendChild(acts); row.appendChild(top);
+    if (openPool === n) row.appendChild(poolEditor(n, names));
+    box.appendChild(row);
+  });
+  if ($("pairs-box").open) loadPairs();
+}
+function poolEditor(n, names) {
+  const wrap = document.createElement("div"); wrap.className = "pool";
+  const h = document.createElement("p"); h.className = "hint"; h.textContent = "Kogo może wylosować " + n + "? Nic nie zaznaczone = wszystkich poza sobą.";
+  wrap.appendChild(h);
+  const grid = document.createElement("div"); grid.className = "pool-grid";
+  const cur = new Set(pools[n] || []);
+  names.filter(x => x !== n).forEach(x => {
+    const l = document.createElement("label"); const c = document.createElement("input"); c.type = "checkbox"; c.value = x; c.checked = cur.has(x); c.id = "pool-" + n + "-" + x;
+    l.appendChild(c); l.appendChild(document.createTextNode(x)); grid.appendChild(l);
+  });
+  wrap.appendChild(grid);
+  const acts = document.createElement("div"); acts.className = "acts";
+  acts.appendChild(mkBtn("Zapisz pulę", async () => {
+    const sel = [...grid.querySelectorAll("input:checked")].map(c => c.value);
+    const next = Object.assign({}, pools); if (sel.length) next[n] = sel; else delete next[n];
+    if (!anyDrawn() && !solve(sortedNames(), next)) { flash("admin-msg", IMPOSSIBLE, "err"); return; }
+    await setDoc(doc(db, "admin", "pools"), { pools: next });
+    pools = next; openPool = null; await afterChange(null, next); render();
+  }));
+  acts.appendChild(mkBtn("Wyczyść", async () => { grid.querySelectorAll("input").forEach(c => c.checked = false); }));
+  wrap.appendChild(acts);
+  return wrap;
+}
+function mkBtn(label, fn, confirm) {
+  const b = document.createElement("button"); b.type = "button"; b.className = "btn small" + (confirm ? " danger" : ""); b.textContent = label;
+  let armed = false;
+  b.addEventListener("click", async () => {
+    if (confirm && !armed) { armed = true; b.textContent = "Na pewno?"; setTimeout(() => { armed = false; b.textContent = label; }, 3000); return; }
+    try { await fn(); } catch (e) { flash("admin-msg", "Nie udało się: " + (e.code || e.message), "err"); }
+  });
+  return b;
+}
+async function removePerson(n) {
+  const next = {};
+  for (const [g, list] of Object.entries(pools)) { if (g === n) continue; const l = list.filter(x => x !== n); if (l.length) next[g] = l; }
+  const b = writeBatch(db);
+  b.delete(doc(db, "people", n)); b.delete(doc(db, "secret", n));
+  b.set(doc(db, "admin", "pools"), { pools: next });
+  await b.commit(); pools = next;
+  const rest = sortedNames().filter(x => x !== n);
+  if (anyDrawn()) flash("admin-msg", "Usunięto: " + n + ". Ktoś już losował, więc zresetuj losowanie, żeby nikt nie miał usuniętej osoby.", "err");
+  else { const ok = await prepare(rest, next); flash("admin-msg", ok ? "Usunięto: " + n + ". Losowanie przygotowane na nowo." : IMPOSSIBLE, ok ? "ok" : "err"); }
+}
+$("add-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const raw = [...new Set($("name-in").value.split(/[,;\n]/).map(s => s.trim().replace(/\//g, "-")).filter(Boolean))];
+  const fresh = raw.filter(n => !people[n]), dupes = raw.filter(n => people[n]);
+  if (!fresh.length) { if (dupes.length) flash("admin-msg", "Już na liście: " + dupes.join(", "), "err"); return; }
+  try {
+    const b = writeBatch(db);
+    fresh.forEach(n => b.set(doc(db, "people", n), { claimedBy: null, wishlist: "", hasDrawn: false, ready: false }));
+    await b.commit(); $("name-in").value = "";
+    await afterChange([...sortedNames(), ...fresh.filter(n => !people[n])].sort((a, b) => a.localeCompare(b, "pl")));
+    if (dupes.length) flash("admin-msg", "Dodano. Już na liście były: " + dupes.join(", "), "ok");
+  } catch (e2) { flash("admin-msg", "Nie dodano: " + (e2.code || e2.message), "err"); }
+});
+["welcome-in", "title-in", "bmin", "bmax"].forEach(id => $(id).addEventListener("input", () => { welcomeDirty = true; $("welcome-status").textContent = "Niezapisane zmiany"; }));
+$("welcome-save").addEventListener("click", async () => {
+  const num = (v) => v === "" ? null : Math.max(0, Math.round(Number(v)));
+  let mn = num($("bmin").value), mx = num($("bmax").value);
+  if (mn != null && mx != null && mn > mx) [mn, mx] = [mx, mn];
+  try {
+    await setDoc(doc(db, "config", "main"), { welcome: $("welcome-in").value.slice(0, 3000), title: $("title-in").value.slice(0, 120), budgetMin: mn, budgetMax: mx }, { merge: true });
+    welcomeDirty = false; $("welcome-status").textContent = "Zapisano";
+  } catch (e) { $("welcome-status").textContent = "Nie zapisano: " + (e.code || e.message); }
+});
+let resetArmed = false;
+$("reset-all").addEventListener("click", async () => {
+  const btn = $("reset-all");
+  if (!resetArmed) { resetArmed = true; btn.textContent = "Na pewno? Kliknij jeszcze raz"; setTimeout(() => { resetArmed = false; btn.textContent = "Resetuj losowanie"; }, 3000); return; }
+  resetArmed = false; btn.textContent = "Resetuj losowanie";
+  try { const ok = await prepare(); flash("admin-msg", ok ? "Nowe losowanie gotowe. Każdy może losować od nowa." : IMPOSSIBLE, ok ? "ok" : "err"); }
+  catch (e) { flash("admin-msg", "Reset się nie udał: " + (e.code || e.message), "err"); }
+});
+$("pairs-box").addEventListener("toggle", () => { if ($("pairs-box").open) loadPairs(); });
+async function loadPairs() {
+  const t = $("pairs"); const rows = [];
+  for (const n of sortedNames()) { try { const s = await getDoc(doc(db, "secret", n)); rows.push([n, s.exists() ? s.data().recipient : "—", people[n].hasDrawn ? "odkryte" : "jeszcze nie"]); } catch (e) { rows.push([n, "?", ""]); } }
+  t.innerHTML = "";
+  rows.forEach(r => { const tr = document.createElement("tr"); [r[0], "→", r[1], r[2]].forEach(x => { const td = document.createElement("td"); td.textContent = x; tr.appendChild(td); }); t.appendChild(tr); });
+}
+$("login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const pin = $("pin-in").value.trim();
+  if (!pin) return;
+  try { await signInWithEmailAndPassword(auth, ADMIN_EMAIL, pinToPassword(pin)); $("pin-in").value = ""; $("login-msg").hidden = true; }
+  catch (e2) {
+    const m = e2.code === "auth/too-many-requests" ? "Za dużo prób. Odczekaj kilka minut." : "Nieprawidłowy PIN.";
+    flash("login-msg", m, "err");
+  }
+});
+$("logout-btn").addEventListener("click", async () => { await signOut(auth); });
+
+/* ---------- PIN from the name picker ---------- */
+$("pin-cancel").addEventListener("click", () => { pendingAdminClaim = null; show("pin-form", false); });
+$("pin-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const pin = $("pick-pin").value.trim(); if (!pin) return;
+  try {
+    const target = pendingAdminClaim;
+    await signInWithEmailAndPassword(auth, ADMIN_EMAIL, pinToPassword(pin));
+    $("pick-pin").value = ""; show("pin-form", false);
+    user = auth.currentUser;
+    if (target && people[target]) {
+      if (people[target].claimedBy !== user.uid) await updateDoc(doc(db, "people", target), { claimedBy: user.uid });
+      lsSet(target); history.replaceState(null, "", location.pathname);
+    } else { history.replaceState(null, "", location.pathname + "#admin"); }
+    render();
+  } catch (e2) {
+    flash("pin-msg", e2.code === "auth/too-many-requests" ? "Za dużo prób. Odczekaj kilka minut." : "Nieprawidłowy PIN.", "err");
+  }
+});
+$("to-admin").addEventListener("click", () => { location.hash = "admin"; });
+$("to-me").addEventListener("click", () => { history.pushState(null, "", location.pathname); render(); });
+
+/* ---------- auth boot ---------- */
+let subscribed = false;
+onAuthStateChanged(auth, async (u) => {
+  if (!u) { try { await signInAnonymously(auth); } catch (e) { err(e); } return; }
+  user = u;
+  if (!subscribed) { subscribed = true; subscribe(); }
+  render();
+});
+</script>
+</body>
+</html>
