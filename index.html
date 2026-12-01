@@ -11,6 +11,7 @@
 :root {
   --bg: #eef3f1; --surface: #ffffff; --ink: #12302a; --muted: #5b716b; --line: #d3dfdb;
   --accent: #b3263e; --accent-ink: #ffffff; --pine: #1f5a4c; --soft: #e2ece8; --ok: #1f7a4f; --warn: #a4501a;
+  --snow: 120, 150, 170;
   --f-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
   --f-body: "Inter", system-ui, -apple-system, sans-serif;
   color-scheme: light;
@@ -19,10 +20,13 @@
   :root {
     --bg: #0d1d1a; --surface: #142a25; --ink: #e6f0ec; --muted: #94aba4; --line: #27443d;
     --accent: #e4546c; --accent-ink: #1a0a0d; --pine: #7fc4b0; --soft: #1a352f; --ok: #6fd3a0; --warn: #f0a46a;
+    --snow: 255, 255, 255;
     color-scheme: dark;
   }
 }
 * { box-sizing: border-box; }
+#snow { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
+.wrap { position: relative; z-index: 1; }
 [hidden] { display: none !important; }
 html, body { margin: 0; }
 body {
@@ -98,6 +102,7 @@ footer { font-size: 12px; color: var(--muted); text-align: center; }
 </style>
 </head>
 <body>
+<canvas id="snow" aria-hidden="true"></canvas>
 <div class="wrap">
   <header style="display:flex;flex-direction:column;gap:6px">
     <span class="eyebrow">Secret Santa</span>
@@ -195,6 +200,13 @@ footer { font-size: 12px; color: var(--muted); text-align: center; }
       </div>
 
       <div class="box">
+        <h2>Treść zaproszenia</h2>
+        <p class="hint">Tę wiadomość kopiuje przycisk „Kopiuj zaproszenie” przy każdej osobie. W miejsce <code>[name]</code> wstawi się imię, <code>[pin]</code> PIN tej osoby, a <code>[link]</code> adres strony.</p>
+        <textarea id="invite-in" aria-label="Treść zaproszenia"></textarea>
+        <div class="row"><button class="btn" id="invite-save" type="button">Zapisz</button><button class="btn" id="invite-default" type="button">Przywróć domyślną</button><span id="invite-status" class="hint"></span></div>
+      </div>
+
+      <div class="box">
         <div class="row spread"><h2>Uczestnicy</h2><span class="hint" id="count"></span></div>
         <form id="add-form" class="row">
           <input id="name-in" type="text" autocomplete="off" placeholder="Imię (kilka po przecinku)" aria-label="Imię uczestnika">
@@ -222,6 +234,93 @@ footer { font-size: 12px; color: var(--muted); text-align: center; }
   <footer><a href="#" id="home-link" class="linkbtn">Strona główna</a></footer>
 </div>
 
+<script>
+/* Snow: one canvas behind the page. Small flakes are dots; bigger ones are six-armed
+   snowflakes drawn once into small sprites and then only copied each frame. No images or libraries. */
+(function () {
+  if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const cv = document.getElementById("snow"), ctx = cv.getContext("2d");
+  let w = 0, h = 0, dpr = 1, flakes = [], color = "255,255,255", sprites = [];
+  const SPRITE = 64; // sprite drawing size in px, scaled down when drawn
+  const readColor = () => {
+    color = getComputedStyle(document.documentElement).getPropertyValue("--snow").trim() || color;
+    buildSprites();
+  };
+  // Four snowflake designs: six arms with different side branches.
+  function buildSprites() {
+    const designs = [
+      [[0.5, 0.28]],
+      [[0.35, 0.22], [0.65, 0.18]],
+      [[0.6, 0.3]],
+      [[0.3, 0.16], [0.55, 0.22], [0.78, 0.14]]
+    ];
+    sprites = designs.map((branches, i) => {
+      const c = document.createElement("canvas"); c.width = c.height = SPRITE;
+      const g = c.getContext("2d"), R = SPRITE / 2 - 3;
+      g.translate(SPRITE / 2, SPRITE / 2);
+      g.strokeStyle = "rgb(" + color + ")"; g.lineCap = "round"; g.lineWidth = i === 3 ? 3 : 4;
+      for (let k = 0; k < 6; k++) {
+        g.save(); g.rotate(k * Math.PI / 3);
+        g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -R);
+        for (const [pos, len] of branches) {
+          const y = -R * pos, l = R * len;
+          g.moveTo(0, y); g.lineTo(-l * 0.8, y - l * 0.6);
+          g.moveTo(0, y); g.lineTo(l * 0.8, y - l * 0.6);
+        }
+        g.stroke(); g.restore();
+      }
+      g.beginPath(); g.arc(0, 0, R * 0.12, 0, Math.PI * 2); g.fillStyle = "rgb(" + color + ")"; g.fill();
+      return c;
+    });
+  }
+  function make(top) {
+    const shaped = true;                              // every flake is a real snowflake
+    const r = 3 + Math.random() * 5;                  // radius 3–8 px (6–16 px across)
+    return {
+      x: Math.random() * w, y: top ? -12 : Math.random() * h, r, shaped,
+      sprite: Math.floor(Math.random() * 4),
+      vy: 0.15 + r * 0.09,                             // bigger = closer = faster
+      a: 0.3 + (r - 3) / 5 * 0.35,                     // bigger = closer = less transparent
+      sway: 0.3 + Math.random() * 0.7, phase: Math.random() * Math.PI * 2,
+      rot: Math.random() * Math.PI, spin: (Math.random() - 0.5) * 0.01
+    };
+  }
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    w = innerWidth; h = innerHeight;
+    cv.width = w * dpr; cv.height = h * dpr;
+    const want = Math.round(Math.min(80, (w * h) / 18000));
+    while (flakes.length < want) flakes.push(make(false));
+    flakes.length = want;
+  }
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(3, (now - last) / 16.7); last = now;   // steady speed on any refresh rate
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+    for (const f of flakes) {
+      f.y += f.vy * dt; f.phase += 0.01 * dt; f.rot += f.spin * dt;
+      const x = f.x + Math.sin(f.phase) * f.sway * 10;
+      if (f.y - f.r > h) Object.assign(f, make(true));
+      ctx.globalAlpha = f.a;
+      if (f.shaped) {
+        const size = f.r * 2;
+        ctx.setTransform(dpr, 0, 0, dpr, x * dpr, f.y * dpr); ctx.rotate(f.rot);
+        ctx.drawImage(sprites[f.sprite], -size / 2, -size / 2, size, size);
+      } else {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.beginPath(); ctx.arc(x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fillStyle = "rgb(" + color + ")"; ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+    requestAnimationFrame(frame);
+  }
+  readColor(); resize();
+  addEventListener("resize", resize);
+  if (window.matchMedia) matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", readColor);
+  requestAnimationFrame(frame);
+})();
+</script>
 <script type="module">
 /* ====== USTAWIENIA: wklej tu konfigurację z Firebase ====== */
 const FIREBASE_CONFIG = {
@@ -445,7 +544,17 @@ async function afterChange(names, pm) {
 }
 
 /* ---------- admin ---------- */
-let welcomeDirty = false;
+let welcomeDirty = false, inviteDirty = false;
+$("invite-in").addEventListener("input", () => { inviteDirty = true; $("invite-status").textContent = "Niezapisane zmiany"; });
+$("invite-default").addEventListener("click", () => { $("invite-in").value = DEFAULT_INVITE; inviteDirty = true; $("invite-status").textContent = "Niezapisane zmiany"; });
+$("invite-save").addEventListener("click", async () => {
+  const v = $("invite-in").value.slice(0, 2000);
+  try {
+    await setDoc(doc(db, "config", "main"), { inviteTemplate: v.trim() ? v : DEFAULT_INVITE }, { merge: true });
+    inviteDirty = false;
+    $("invite-status").textContent = v.includes("[pin]") ? "Zapisano" : "Zapisano. Uwaga: w treści nie ma [pin], więc zaproszenie nie poda PIN-u.";
+  } catch (e) { $("invite-status").textContent = "Nie zapisano: " + (e.code || e.message); }
+});
 function renderAdmin() {
   show("admin-login", !isAdmin()); show("admin-main", isAdmin());
   if (!isAdmin()) return;
@@ -454,6 +563,7 @@ function renderAdmin() {
     $("welcome-in").value = config.welcome || ""; $("title-in").value = config.title || "";
     $("bmin").value = config.budgetMin ?? ""; $("bmax").value = config.budgetMax ?? "";
   }
+  if (document.activeElement !== $("invite-in") && !inviteDirty) $("invite-in").value = inviteTemplate();
   const names = sortedNames();
   const drawnCount = names.filter(n => people[n].hasDrawn).length;
   $("count").textContent = names.length + " os.";
@@ -488,6 +598,9 @@ $("fill-pins").addEventListener("click", async () => {
   try { const k = await fillMissingPins(sortedNames()); flash("admin-msg", "Nadano PIN-y: " + k, "ok"); }
   catch (e) { flash("admin-msg", "Nie udało się: " + (e.code || e.message), "err"); }
 });
+const DEFAULT_INVITE = "Cześć [name]! 🎅 Losujemy Secret Santa: [link]\nWybierz swoje imię i wpisz PIN: [pin]\nNie podawaj go nikomu.";
+const inviteTemplate = () => (config.inviteTemplate && config.inviteTemplate.trim()) ? config.inviteTemplate : DEFAULT_INVITE;
+const inviteText = (n, pin) => inviteTemplate().split("[name]").join(n).split("[pin]").join(pin).split("[link]").join(pageUrl());
 const randomPin = () => String(1000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9000));
 const pageUrl = () => location.origin + location.pathname;
 function pinRow(n) {
@@ -505,7 +618,7 @@ function pinRow(n) {
   wrap.appendChild(mkBtn("Losuj", async () => { const v = randomPin(); await setDoc(doc(db, "pins", n), { pin: v }); flash("admin-msg", "Nowy PIN dla " + n + ": " + v, "ok"); }));
   if (pins[n]) {
     const cp = mkBtn("Kopiuj zaproszenie", async () => {
-      const text = "Cześć " + n + "! 🎅 Losujemy Secret Santa: " + pageUrl() + "\nWybierz swoje imię i wpisz PIN: " + pins[n] + "\nNie podawaj go nikomu.";
+      const text = inviteText(n, pins[n]);
       try { await navigator.clipboard.writeText(text); cp.textContent = "Skopiowano"; }
       catch (e) { flash("admin-msg", text, "ok"); cp.textContent = "Skopiuj z ramki"; }
       setTimeout(() => cp.textContent = "Kopiuj zaproszenie", 1800);
