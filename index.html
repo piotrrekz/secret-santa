@@ -153,7 +153,6 @@ footer { font-size: 12px; color: var(--muted); text-align: center; }
     <button class="btn" id="to-admin" type="button" style="align-self:flex-start" hidden>Panel organizatora</button>
     <div class="row spread">
       <h2 id="me-hi"></h2>
-      <div class="budget" data-budget hidden><span>Budżet</span><b></b></div>
     </div>
 
     <div class="box">
@@ -463,9 +462,9 @@ function render() {
   document.querySelectorAll("[data-budget]").forEach(el => { el.hidden = !bt; el.querySelector("b").textContent = bt; });
   const v = view();
   ["pick", "me", "admin"].forEach(k => show("v-" + k, v === k));
-  show("v-welcome", v === "pick");   // main page: welcome message, then the name list
+  show("v-welcome", v === "pick" || v === "me");   // welcome message on the main page and on each person's page
   watchSecret(); watchPools();
-  if (v === "pick") $("welcome-text").textContent = config.welcome || "Cześć! Wybierz swoje imię, dopisz listę życzeń i wylosuj osobę, której zrobisz prezent.";
+  if (v === "pick" || v === "me") $("welcome-text").textContent = config.welcome || "Cześć! Wybierz swoje imię, dopisz listę życzeń i wylosuj osobę, której zrobisz prezent.";
   if (v === "pick") renderPick();
   if (v === "me") renderMe();
   show("to-admin", isAdmin() || (!!me() && isAdminName(me())));
