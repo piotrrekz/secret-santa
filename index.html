@@ -314,7 +314,7 @@ function budgetText() {
   return "";
 }
 function view() {
-  if (location.hash === "#admin" && (isAdmin() || !Object.keys(people).length)) return "admin";
+  if (location.hash === "#admin" && (isAdmin() || !Object.keys(people).length || (me() && isAdminName(me())))) return "admin";
   if (me()) return "me";
   return started || lsGet() ? "pick" : "welcome";
 }
@@ -330,7 +330,7 @@ function render() {
   if (v === "welcome") $("welcome-text").textContent = config.welcome || "Cześć! Wybierz swoje imię, dopisz listę życzeń i wylosuj osobę, której zrobisz prezent.";
   if (v === "pick") renderPick();
   if (v === "me") renderMe();
-  show("to-admin", isAdmin());
+  show("to-admin", isAdmin() || (!!me() && isAdminName(me())));
   if (v === "admin") renderAdmin();
 }
 
@@ -605,7 +605,14 @@ $("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const pin = $("pin-in").value.trim();
   if (!pin) return;
-  try { await signInWithEmailAndPassword(auth, ADMIN_EMAIL, pinToPassword(pin)); $("pin-in").value = ""; $("login-msg").hidden = true; }
+  try {
+    const myName = lsGet();
+    await signInWithEmailAndPassword(auth, ADMIN_EMAIL, pinToPassword(pin)); $("pin-in").value = ""; $("login-msg").hidden = true;
+    user = auth.currentUser;
+    // Keep "my page" working after switching to the admin account.
+    if (myName && isAdminName(myName) && people[myName] && people[myName].claimedBy !== user.uid) await updateDoc(doc(db, "people", myName), { claimedBy: user.uid });
+    render();
+  }
   catch (e2) {
     const m = e2.code === "auth/too-many-requests" ? "Za dużo prób. Odczekaj kilka minut." : "Nieprawidłowy PIN.";
     flash("login-msg", m, "err");
