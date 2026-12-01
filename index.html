@@ -128,7 +128,6 @@ footer { font-size: 12px; color: var(--muted); text-align: center; }
   <section id="v-welcome" class="box" hidden>
     <p id="welcome-text" class="welcome-text"></p>
     <div class="budget" data-budget hidden><span>Budżet</span><b></b></div>
-    <button class="btn primary big" id="start-btn" type="button">Zaczynamy</button>
   </section>
 
   <!-- 2. PICK NAME -->
@@ -438,9 +437,9 @@ const pageOf = (n) => "name/" + slugify(n);
 function route() {
   const h = decodeURIComponent(location.hash.slice(1));
   if (h === "admin") return { v: "admin" };
-  if (h === "nameselect") return { v: "pick" };
+  if (h === "nameselect") return { v: "pick" };   // old address, now the same as the main page
   if (h.startsWith("name/")) return { v: "name", slug: h.slice(5) };
-  return { v: "welcome" };
+  return { v: "pick" };
 }
 function go(hash) {
   if (location.hash.slice(1) === hash) { render(); return; }
@@ -463,9 +462,10 @@ function render() {
   const bt = budgetText();
   document.querySelectorAll("[data-budget]").forEach(el => { el.hidden = !bt; el.querySelector("b").textContent = bt; });
   const v = view();
-  ["welcome", "pick", "me", "admin"].forEach(k => show("v-" + k, v === k));
+  ["pick", "me", "admin"].forEach(k => show("v-" + k, v === k));
+  show("v-welcome", v === "pick");   // main page: welcome message, then the name list
   watchSecret(); watchPools();
-  if (v === "welcome") $("welcome-text").textContent = config.welcome || "Cześć! Wybierz swoje imię, dopisz listę życzeń i wylosuj osobę, której zrobisz prezent.";
+  if (v === "pick") $("welcome-text").textContent = config.welcome || "Cześć! Wybierz swoje imię, dopisz listę życzeń i wylosuj osobę, której zrobisz prezent.";
   if (v === "pick") renderPick();
   if (v === "me") renderMe();
   show("to-admin", isAdmin() || (!!me() && isAdminName(me())));
@@ -617,8 +617,7 @@ $("draw-btn").addEventListener("click", async () => {
   catch (e) { playNext = false; flash("draw-msg", "Losowanie się nie udało (" + (e.code || e.message) + "). Spróbuj jeszcze raz.", "err"); }
   finally { render(); }
 });
-$("not-me").addEventListener("click", () => { lsSet(null); go("nameselect"); });
-$("start-btn").addEventListener("click", () => { const n = me(); go(n ? pageOf(n) : "nameselect"); });
+$("not-me").addEventListener("click", () => { lsSet(null); go(""); });
 $("home-link").addEventListener("click", (e) => { e.preventDefault(); go(""); });
 window.addEventListener("popstate", () => render());
 window.addEventListener("hashchange", () => { $("pick-msg").hidden = true; show("pin-form", false); pendingAdminClaim = null; render(); });
@@ -871,7 +870,7 @@ $("login-form").addEventListener("submit", async (e) => {
 $("logout-btn").addEventListener("click", async () => { await signOut(auth); });
 
 /* ---------- PIN from the name picker ---------- */
-$("pin-cancel").addEventListener("click", () => { pendingAdminClaim = null; show("pin-form", false); if (route().v === "name") go("nameselect"); });
+$("pin-cancel").addEventListener("click", () => { pendingAdminClaim = null; show("pin-form", false); if (route().v === "name") go(""); });
 $("pin-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const pin = $("pick-pin").value.trim(); if (!pin) return;
@@ -900,7 +899,7 @@ $("pin-form").addEventListener("submit", async (e) => {
   }
 });
 $("to-admin").addEventListener("click", () => go("admin"));
-$("to-me").addEventListener("click", () => { const n = me(); go(n ? pageOf(n) : "nameselect"); });
+$("to-me").addEventListener("click", () => { const n = me(); go(n ? pageOf(n) : ""); });
 
 /* ---------- auth boot ---------- */
 let subscribed = false;
