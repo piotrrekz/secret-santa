@@ -237,7 +237,9 @@ const ADMIN_EMAIL = "admin@secret-santa.local";
 const pinToPassword = (pin) => "santa-" + pin;
 // Twoje imię na liście uczestników. Wybranie go poprosi o PIN i da dostęp do panelu.
 const ADMIN_NAME = "Piotrek Z.";
-const isAdminName = (n) => n.trim().toLowerCase() === ADMIN_NAME.trim().toLowerCase();
+// Porównanie ignoruje wielkość liter, spacje i kropki: "Piotrek Z" = "Piotrek Z." = "piotrek z"
+const normName = (n) => n.toLowerCase().replace(/[\s.]/g, "");
+const isAdminName = (n) => normName(n) === normName(ADMIN_NAME);
 /* ============================================================================== */
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
