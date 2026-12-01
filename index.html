@@ -521,9 +521,10 @@ function playReel(r) {
   const track = document.createElement("span"); track.className = "reel-track";
   seq.forEach(x => { const it = document.createElement("span"); it.textContent = x; track.appendChild(it); });
   win.appendChild(track); el.appendChild(win);
-  const itemH = track.firstChild.getBoundingClientRect().height;
+  // Layout distance to the last name: offsetTop ignores the card's pop-in scale, so the reel stops exactly on it.
+  const dist = track.lastChild.offsetTop - track.firstChild.offsetTop;
   const anim = track.animate(
-    [{ transform: "translateY(0)" }, { transform: "translateY(" + (-(seq.length - 1) * itemH) + "px)" }],
+    [{ transform: "translateY(0)" }, { transform: "translateY(" + (-dist) + "px)" }],
     { duration: 3400, easing: "cubic-bezier(.1,.7,.15,1)", fill: "forwards" }
   );
   anim.finished.catch(() => {}).then(() => {
