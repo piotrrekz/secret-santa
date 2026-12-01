@@ -378,7 +378,7 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 
 let peoplePending = false;
-let user = null, config = {}, people = {}, secret = null, unsubSecret = null, started = false;
+let user = null, config = {}, people = {}, secret = null, unsubSecret = null, peopleLoaded = false, pinPromptFor = null;
 let pools = {}, unsubPools = null, openPool = null;
 let pins = {}, unsubPins = null;
 const isAdmin = () => !!user && !user.isAnonymous && (user.email || "").toLowerCase() === ADMIN_EMAIL.toLowerCase();
@@ -390,7 +390,7 @@ const anyDrawn = () => Object.values(people).some(p => p.hasDrawn);
 function err(e) { console.error(e); flash("global-err", "Błąd połączenia z bazą: " + (e.code || e.message), "err"); }
 function subscribe() {
   onSnapshot(doc(db, "config", "main"), (s) => { config = s.data() || {}; render(); }, err);
-  onSnapshot(collection(db, "people"), { includeMetadataChanges: true }, (s) => { peoplePending = s.metadata.hasPendingWrites; people = {}; s.forEach(d => people[d.id] = d.data()); render(); }, err);
+  onSnapshot(collection(db, "people"), { includeMetadataChanges: true }, (s) => { peoplePending = s.metadata.hasPendingWrites; peopleLoaded = true; people = {}; s.forEach(d => people[d.id] = d.data()); render(); }, err);
 }
 function watchSecret() {
   const n = me();
@@ -427,10 +427,34 @@ function budgetText() {
   if (ha) return "od " + a + " zł";
   return "";
 }
+/* ---------- addresses: #nameselect, #name/<slug>, #admin; no hash = welcome ---------- */
+const PL = { "ą": "a", "ć": "c", "ę": "e", "ł": "l", "ń": "n", "ó": "o", "ś": "s", "ź": "z", "ż": "z" };
+function slugify(n) {
+  return n.toLowerCase().replace(/[ąćęłńóśźż]/g, c => PL[c])
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
+}
+const nameBySlug = (sl) => sortedNames().find(n => slugify(n) === sl) || null;
+const pageOf = (n) => "name/" + slugify(n);
+function route() {
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h === "admin") return { v: "admin" };
+  if (h === "nameselect") return { v: "pick" };
+  if (h.startsWith("name/")) return { v: "name", slug: h.slice(5) };
+  return { v: "welcome" };
+}
+function go(hash) {
+  if (location.hash.slice(1) === hash) { render(); return; }
+  if (hash) location.hash = hash; else { history.pushState(null, "", location.pathname); render(); }
+}
 function view() {
-  if (location.hash === "#admin" && (isAdmin() || !Object.keys(people).length || (me() && isAdminName(me())))) return "admin";
-  if (me()) return "me";
-  return started || lsGet() ? "pick" : "welcome";
+  const r = route();
+  if (r.v !== "name") pinPromptFor = null;
+  if (r.v === "name") {
+    const n = nameBySlug(r.slug);
+    if (n && user && people[n].claimedBy === user.uid) { if (lsGet() !== n) lsSet(n); return "me"; }
+    return "pick";
+  }
+  return r.v;
 }
 function render() {
   show("loading", false);
@@ -451,8 +475,14 @@ function render() {
 function renderPick() {
   const box = $("names"); box.innerHTML = "";
   const names = sortedNames();
-  show("pick-empty", names.length === 0);
-  if (names.length === 0 && !isAdmin()) { pendingAdminClaim = null; $("pin-label").textContent = "Organizator? Podaj PIN, żeby dodać uczestników"; show("pin-form", true); }
+  show("pick-empty", peopleLoaded && names.length === 0);
+  const r = route();
+  if (r.v === "name" && peopleLoaded) {
+    const n = nameBySlug(r.slug);
+    if (!n) flash("pick-msg", "Nie ma uczestnika pod tym adresem. Wybierz swoje imię z listy.", "err");
+    else if (pinPromptFor !== n) { pinPromptFor = n; claim(n); }
+  }
+  if (peopleLoaded && names.length === 0 && !isAdmin()) { pendingAdminClaim = null; $("pin-label").textContent = "Organizator? Podaj PIN, żeby dodać uczestników"; show("pin-form", true); }
   names.forEach(n => {
     const b = document.createElement("button"); b.type = "button"; b.textContent = n;
     b.addEventListener("click", () => claim(n));
@@ -464,7 +494,7 @@ async function claim(n) {
   $("pick-msg").hidden = true;
   const mine = user && people[n].claimedBy === user.uid;
   if (mine || (isAdmin() && isAdminName(n))) {
-    try { if (!mine) await updateDoc(doc(db, "people", n), { claimedBy: user.uid }); lsSet(n); render(); }
+    try { if (!mine) await updateDoc(doc(db, "people", n), { claimedBy: user.uid }); lsSet(n); go(pageOf(n)); }
     catch (e) { flash("pick-msg", "Nie udało się: " + (e.code || e.message), "err"); }
     return;
   }
@@ -587,10 +617,11 @@ $("draw-btn").addEventListener("click", async () => {
   catch (e) { playNext = false; flash("draw-msg", "Losowanie się nie udało (" + (e.code || e.message) + "). Spróbuj jeszcze raz.", "err"); }
   finally { render(); }
 });
-$("not-me").addEventListener("click", () => { lsSet(null); started = true; render(); });
-$("start-btn").addEventListener("click", () => { started = true; render(); });
-$("home-link").addEventListener("click", (e) => { e.preventDefault(); history.pushState(null, "", location.pathname); render(); });
-window.addEventListener("hashchange", render);
+$("not-me").addEventListener("click", () => { lsSet(null); go("nameselect"); });
+$("start-btn").addEventListener("click", () => { const n = me(); go(n ? pageOf(n) : "nameselect"); });
+$("home-link").addEventListener("click", (e) => { e.preventDefault(); go(""); });
+window.addEventListener("popstate", () => render());
+window.addEventListener("hashchange", () => { $("pick-msg").hidden = true; show("pin-form", false); pendingAdminClaim = null; render(); });
 
 /* ---------- assignment (admin only) ---------- */
 function rand(n) { return crypto.getRandomValues(new Uint32Array(1))[0] % n; }
@@ -775,7 +806,17 @@ async function removePerson(n) {
 $("add-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const raw = [...new Set($("name-in").value.split(/[,;\n]/).map(s => s.trim().replace(/\//g, "-")).filter(Boolean))];
-  const fresh = raw.filter(n => !people[n]), dupes = raw.filter(n => people[n]);
+  const taken = new Map(sortedNames().map(n => [slugify(n), n]));
+  const clash = [];
+  const fresh = raw.filter(n => {
+    if (people[n]) return false;
+    const sl = slugify(n);
+    if (!sl) { clash.push(n + " (imię musi zawierać litery lub cyfry)"); return false; }
+    if (taken.has(sl)) { clash.push(n + " (za podobne do: " + taken.get(sl) + ")"); return false; }
+    taken.set(sl, n); return true;
+  });
+  const dupes = raw.filter(n => people[n]);
+  if (clash.length) { flash("admin-msg", "Nie dodano: " + clash.join(", ") + ". Rozróżnij imiona, np. dodając inicjał.", "err"); if (!fresh.length) return; }
   if (!fresh.length) { if (dupes.length) flash("admin-msg", "Już na liście: " + dupes.join(", "), "err"); return; }
   try {
     const b = writeBatch(db);
@@ -830,7 +871,7 @@ $("login-form").addEventListener("submit", async (e) => {
 $("logout-btn").addEventListener("click", async () => { await signOut(auth); });
 
 /* ---------- PIN from the name picker ---------- */
-$("pin-cancel").addEventListener("click", () => { pendingAdminClaim = null; show("pin-form", false); });
+$("pin-cancel").addEventListener("click", () => { pendingAdminClaim = null; show("pin-form", false); if (route().v === "name") go("nameselect"); });
 $("pin-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const pin = $("pick-pin").value.trim(); if (!pin) return;
@@ -842,7 +883,7 @@ $("pin-form").addEventListener("submit", async (e) => {
       b.update(doc(db, "people", target), { claimedBy: user.uid });
       await b.commit();
       deleteDoc(doc(db, "claims", user.uid)).catch(() => {});
-      $("pick-pin").value = ""; show("pin-form", false); lsSet(target); render();
+      $("pick-pin").value = ""; show("pin-form", false); lsSet(target); go(pageOf(target));
     } catch (e2) { flash("pin-msg", "Nieprawidłowy PIN. Sprawdź wiadomość od organizatora.", "err"); }
     return;
   }
@@ -852,15 +893,14 @@ $("pin-form").addEventListener("submit", async (e) => {
     user = auth.currentUser;
     if (target && people[target]) {
       if (people[target].claimedBy !== user.uid) await updateDoc(doc(db, "people", target), { claimedBy: user.uid });
-      lsSet(target); history.replaceState(null, "", location.pathname);
-    } else { history.replaceState(null, "", location.pathname + "#admin"); }
-    render();
+      lsSet(target); go(pageOf(target));
+    } else go("admin");
   } catch (e2) {
     flash("pin-msg", e2.code === "auth/too-many-requests" ? "Za dużo prób. Odczekaj kilka minut." : "Nieprawidłowy PIN.", "err");
   }
 });
-$("to-admin").addEventListener("click", () => { location.hash = "admin"; });
-$("to-me").addEventListener("click", () => { history.pushState(null, "", location.pathname); render(); });
+$("to-admin").addEventListener("click", () => go("admin"));
+$("to-me").addEventListener("click", () => { const n = me(); go(n ? pageOf(n) : "nameselect"); });
 
 /* ---------- auth boot ---------- */
 let subscribed = false;
