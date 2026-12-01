@@ -75,7 +75,19 @@ input:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--pin
 .msg.ok { color: var(--ok); }
 .result { text-align: center; padding: 28px 18px; border-radius: 16px; background: var(--pine); color: var(--bg); display: flex; flex-direction: column; gap: 6px; align-items: center; }
 .result .lbl { font-size: 13px; letter-spacing: .1em; text-transform: uppercase; opacity: .8; }
-.result .name { font-family: var(--f-display); font-weight: 800; font-size: clamp(34px, 9vw, 54px); line-height: 1.05; text-wrap: balance; }
+.result .name { font-family: var(--f-display); font-weight: 800; font-size: clamp(34px, 9vw, 54px); line-height: 1.25; text-wrap: balance; max-width: 100%; }
+.result { position: relative; }
+.reel { display: block; height: 1.25em; overflow: hidden; max-width: 100%; }
+.reel-track { display: flex; flex-direction: column; will-change: transform; }
+.reel-track span { display: block; height: 1.25em; line-height: 1.25em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.replay {
+  position: absolute; top: 10px; right: 10px; width: 34px; height: 34px; border-radius: 50%;
+  border: 0; background: transparent; color: var(--bg); opacity: .45; cursor: pointer;
+  display: grid; place-items: center; transition: opacity .2s, transform .3s;
+}
+.replay:hover { opacity: .9; transform: rotate(-30deg); }
+.replay svg { width: 18px; height: 18px; }
+#confetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5; }
 .wish { white-space: pre-wrap; background: var(--soft); border-radius: 10px; padding: 12px 14px; }
 @media (prefers-reduced-motion: no-preference) { .result { animation: pop .45s cubic-bezier(.2,.8,.3,1.2); } @keyframes pop { from { transform: scale(.94); } to { transform: scale(1); } } }
 .people { display: flex; flex-direction: column; }
@@ -161,6 +173,9 @@ footer { font-size: 12px; color: var(--muted); text-align: center; }
 
     <div id="result" class="col" style="gap:14px" hidden>
       <div class="result">
+        <button class="replay" id="replay-btn" type="button" aria-label="Pokaż animację jeszcze raz" title="Pokaż animację jeszcze raz" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+        </button>
         <span class="lbl">Robisz prezent dla</span>
         <span class="name" id="res-name"></span>
       </div>
@@ -467,12 +482,91 @@ function renderMe() {
   $("draw-btn").disabled = drawn; $("draw-btn").textContent = drawn ? "Losuję…" : "Wylosuj imię";
   if (drawn && secret) {
     const r = secret.recipient;
-    $("res-name").textContent = r;
+    renderResultName(r);
     $("res-wish-h").textContent = "Lista życzeń: " + r;
     const w = people[r] && people[r].wishlist;
     $("res-wish").textContent = w && w.trim() ? w : r + " nie dodał(a) jeszcze listy życzeń. Zajrzyj tu później.";
   }
 }
+/* ---------- reveal: name reel + confetti ---------- */
+let playNext = false;                                  // set by the draw button: animate the first reveal
+const reel = { shownFor: null, animating: false };
+const reducedMotion = () => !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+function renderResultName(r) {
+  if (reel.animating) return;
+  if (playNext) { playNext = false; playReel(r); return; }
+  if (reel.shownFor !== r) setStaticName(r);
+}
+function setStaticName(r) {
+  const el = $("res-name"); el.textContent = r; reel.shownFor = r;
+  show("replay-btn", true);
+}
+function playReel(r) {
+  const myName = me();
+  // Every participant except the person drawing appears on the reel, in every round.
+  const pool = sortedNames().filter(x => x !== myName);
+  if (reducedMotion() || pool.length < 2) { setStaticName(r); return; }
+  reel.animating = true; reel.shownFor = r; show("replay-btn", false);
+  const rounds = Math.max(3, Math.ceil(28 / pool.length));
+  const seq = [];
+  for (let i = 0; i < rounds; i++) {
+    let round = shuffle(pool);
+    if (seq.length && round[0] === seq[seq.length - 1]) round.push(round.shift()); // no same name twice in a row
+    seq.push(...round);
+  }
+  if (seq[seq.length - 1] === r) seq.push(pool.find(x => x !== r));
+  seq.push(r);
+  const el = $("res-name"); el.textContent = "";
+  const win = document.createElement("span"); win.className = "reel";
+  const track = document.createElement("span"); track.className = "reel-track";
+  seq.forEach(x => { const it = document.createElement("span"); it.textContent = x; track.appendChild(it); });
+  win.appendChild(track); el.appendChild(win);
+  const itemH = track.firstChild.getBoundingClientRect().height;
+  const anim = track.animate(
+    [{ transform: "translateY(0)" }, { transform: "translateY(" + (-(seq.length - 1) * itemH) + "px)" }],
+    { duration: 3400, easing: "cubic-bezier(.1,.7,.15,1)", fill: "forwards" }
+  );
+  anim.finished.catch(() => {}).then(() => {
+    reel.animating = false; setStaticName(r);
+    confettiBurst(document.querySelector(".result"));
+  });
+}
+$("replay-btn").addEventListener("click", () => {
+  if (reel.animating || !secret) return;
+  playReel(secret.recipient);
+});
+function confettiBurst(target) {
+  const cv = document.createElement("canvas"); cv.id = "confetti"; cv.setAttribute("aria-hidden", "true");
+  document.body.appendChild(cv);
+  const ctx = cv.getContext("2d"), dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const W = innerWidth, H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; ctx.scale(dpr, dpr);
+  const box = target.getBoundingClientRect(), ox = box.left + box.width / 2, oy = box.top + box.height / 2;
+  const css = getComputedStyle(document.documentElement);
+  const colors = [css.getPropertyValue("--accent").trim(), css.getPropertyValue("--pine").trim(), "#f2c14e", "#ffffff", "#7fb7e6"];
+  const parts = Array.from({ length: 140 }, () => {
+    const ang = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.1, sp = 6 + Math.random() * 9;
+    return { x: ox + (Math.random() - 0.5) * box.width * 0.5, y: oy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp,
+      w: 5 + Math.random() * 6, h: 3 + Math.random() * 4, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 0.4,
+      c: colors[Math.floor(Math.random() * colors.length)] };
+  });
+  const t0 = performance.now(); let last = t0;
+  function step(now) {
+    const dt = Math.min(3, (now - last) / 16.7); last = now;
+    const age = now - t0;
+    ctx.clearRect(0, 0, W, H);
+    ctx.globalAlpha = age > 1800 ? Math.max(0, 1 - (age - 1800) / 900) : 1;
+    for (const p of parts) {
+      p.vy += 0.28 * dt; p.vx *= Math.pow(0.985, dt); p.vy *= Math.pow(0.985, dt);
+      p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+      ctx.fillStyle = p.c; ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h * Math.abs(Math.cos(p.rot * 2)) + 0.5);
+      ctx.restore();
+    }
+    if (age < 2700) requestAnimationFrame(step); else cv.remove();
+  }
+  requestAnimationFrame(step);
+}
+
 $("wish-in").addEventListener("input", () => { wishDirty = true; $("wish-status").textContent = "Niezapisane zmiany"; });
 $("wish-save").addEventListener("click", async () => {
   try { await updateDoc(doc(db, "people", me()), { wishlist: $("wish-in").value.slice(0, 3000) }); wishDirty = false; $("wish-status").textContent = "Zapisano"; }
@@ -482,13 +576,14 @@ $("draw-btn").addEventListener("click", async () => {
   const n = me(); if (!n) return;
   if (!people[n].ready) return flash("draw-msg", "Losowanie nie jest jeszcze gotowe. Organizator musi najpierw dodać wszystkich uczestników.", "err");
   $("draw-btn").disabled = true; $("draw-msg").hidden = true;
+  playNext = true;
   try {
     await updateDoc(doc(db, "people", n), { hasDrawn: true });
     // Show the result right away, without waiting for a refresh.
     const s = await getDoc(doc(db, "secret", n));
     if (s.exists()) { secret = Object.assign({ _for: n }, s.data()); peoplePending = false; render(); }
   }
-  catch (e) { flash("draw-msg", "Losowanie się nie udało (" + (e.code || e.message) + "). Spróbuj jeszcze raz.", "err"); }
+  catch (e) { playNext = false; flash("draw-msg", "Losowanie się nie udało (" + (e.code || e.message) + "). Spróbuj jeszcze raz.", "err"); }
   finally { render(); }
 });
 $("not-me").addEventListener("click", () => { lsSet(null); started = true; render(); });
