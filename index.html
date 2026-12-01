@@ -697,7 +697,7 @@ $("fill-pins").addEventListener("click", async () => {
 const DEFAULT_INVITE = "Cześć [name]! 🎅 Losujemy Secret Santa: [link]\nWybierz swoje imię i wpisz PIN: [pin]\nNie podawaj go nikomu.";
 const inviteTemplate = () => (config.inviteTemplate && config.inviteTemplate.trim()) ? config.inviteTemplate : DEFAULT_INVITE;
 const inviteText = (n, pin) => inviteTemplate().split("[name]").join(n).split("[pin]").join(pin).split("[link]").join(pageUrl());
-const randomPin = () => String(1000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9000));
+const randomPin = () => String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000)); // 6 digits
 const pageUrl = () => location.origin + location.pathname;
 function pinRow(n) {
   const wrap = document.createElement("div"); wrap.className = "pinrow";
